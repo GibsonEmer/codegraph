@@ -393,6 +393,8 @@ When running as an MCP server, CodeGraph exposes these tools to Claude Code:
 | `codegraph_files` | Get indexed file structure (faster than filesystem scanning) |
 | `codegraph_status` | Check index health and statistics |
 
+You can hide specific MCP tools per-project via `.codegraph/config.json` (see Configuration below). Hidden tools are removed from `tools/list` and are treated as unknown if called directly.
+
 ---
 
 ## Library Usage
@@ -421,23 +423,39 @@ cg.close();
 
 ## Configuration
 
-There isn't any — CodeGraph is zero-config. It indexes every file whose
-extension maps to a [supported language](#supported-languages) and **respects
-your `.gitignore`**: in git repos via git itself, and in non-git projects by
-reading `.gitignore` files directly (root and nested, the same way git would).
+CodeGraph works out-of-the-box with defaults, while allowing optional
+project-local overrides via `.codegraph/config.json`.
 
-What that means in practice:
+```json
+{
+  "version": 1,
+  "languages": ["typescript", "javascript"],
+  "exclude": ["node_modules/**", "dist/**", "build/**", "*.min.js"],
+  "frameworks": [],
+  "maxFileSize": 1048576,
+  "extractDocstrings": true,
+  "trackCallSites": true,
+  "mcp": {
+    "disabledTools": ["codegraph_explore"]
+  }
+}
+```
 
-- Anything git ignores — `node_modules`, build output, secrets in `.env` — is
-  never indexed. **To keep something out of the graph, add it to `.gitignore`.**
-- There's no config file to write or keep in sync, and nothing to wire up per
-  language: support is automatic from the file extension.
-- Files larger than 1 MB are skipped (generated bundles, minified JS, vendored
-  blobs) — they cost parse budget for no useful symbols.
+| Option | Description | Default |
+|--------|-------------|---------|
+| `languages` | Languages to index (auto-detected if empty) | `[]` |
+| `exclude` | Glob patterns to ignore | `["node_modules/**", ...]` |
+| `frameworks` | Framework hints for better resolution | `[]` |
+| `maxFileSize` | Skip files larger than this (bytes) | `1048576` (1MB) |
+| `extractDocstrings` | Extract docstrings from code | `true` |
+| `trackCallSites` | Track call site locations | `true` |
+| `mcp.disabledTools` | MCP tool names to hide/disable for this project | `[]` |
 
-> Committed files that aren't gitignored *are* indexed, even under `vendor/` or a
-> committed `dist/`. If you commit a dependency or build directory you don't want
-> in the graph, add it to `.gitignore`.
+Example disabled tool names: `codegraph_explore`, `codegraph_context`, `codegraph_files`.
+
+Notes:
+- This setting is project-local only (no global override).
+- Unknown tool names are ignored (lenient behavior).
 
 ## Supported Platforms
 
