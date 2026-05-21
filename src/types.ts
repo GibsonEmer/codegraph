@@ -85,6 +85,7 @@ export const LANGUAGES = [
   'liquid',
   'pascal',
   'scala',
+  'elixir',
   'lua',
   'luau',
   'unknown',
@@ -547,6 +548,9 @@ export const DEFAULT_CONFIG: CodeGraphConfig = {
     // Scala
     '**/*.scala',
     '**/*.sc',
+    // Elixir
+    '**/*.ex',
+    '**/*.exs',
     // Lua
     '**/*.lua',
     // Luau
