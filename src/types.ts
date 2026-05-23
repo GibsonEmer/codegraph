@@ -89,6 +89,7 @@ export const LANGUAGES = [
   'luau',
   'yaml',
   'twig',
+  'markdown',
   'unknown',
 ] as const;
 
