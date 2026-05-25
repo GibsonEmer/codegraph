@@ -607,6 +607,12 @@ export class TreeSitterExtractor {
     if (body) {
       this.visitFunctionBody(body, funcNode.id);
     }
+    // Walk any extra body-shaped fields (e.g. Haskell's `binds:` for
+    // `where`-clause bindings — see LanguageExtractor.extraBodyFields).
+    for (const f of this.extractor.extraBodyFields ?? []) {
+      const extra = getChildByField(node, f);
+      if (extra) this.visitFunctionBody(extra, funcNode.id);
+    }
     this.nodeStack.pop();
   }
 
@@ -736,6 +742,12 @@ export class TreeSitterExtractor {
       ?? getChildByField(node, this.extractor.bodyField);
     if (body) {
       this.visitFunctionBody(body, methodNode.id);
+    }
+    // Walk any extra body-shaped fields (Haskell `where` etc. — see
+    // LanguageExtractor.extraBodyFields).
+    for (const f of this.extractor.extraBodyFields ?? []) {
+      const extra = getChildByField(node, f);
+      if (extra) this.visitFunctionBody(extra, methodNode.id);
     }
     this.nodeStack.pop();
   }
@@ -1794,6 +1806,36 @@ export class TreeSitterExtractor {
               referenceKind: 'extends',
               line: target.startPosition.row + 1,
               column: target.startPosition.column,
+            });
+          }
+        }
+      }
+
+      // Haskell type-class superclass constraints: `class (Eq a, Show a) => Ord a where ...`
+      // The `class` node has a `context:` child of type `context`, whose own `context:`
+      // field is either a single `apply` (one constraint) or a `tuple` of `apply` nodes.
+      // Each apply's `constructor:` field is the superclass name. Emit an `extends`
+      // reference per superclass.
+      if (child.type === 'context') {
+        const inner = getChildByField(child, 'context');
+        const applies: SyntaxNode[] = [];
+        if (inner?.type === 'apply') {
+          applies.push(inner);
+        } else if (inner?.type === 'tuple') {
+          for (let j = 0; j < inner.namedChildCount; j++) {
+            const a = inner.namedChild(j);
+            if (a?.type === 'apply') applies.push(a);
+          }
+        }
+        for (const a of applies) {
+          const ctor = getChildByField(a, 'constructor');
+          if (ctor) {
+            this.unresolvedReferences.push({
+              fromNodeId: classId,
+              referenceName: getNodeText(ctor, this.source),
+              referenceKind: 'extends',
+              line: ctor.startPosition.row + 1,
+              column: ctor.startPosition.column,
             });
           }
         }
