@@ -15,10 +15,13 @@ export function matchByFilePath(
   ref: UnresolvedRef,
   context: ResolutionContext
 ): ResolvedRef | null {
-  if (!ref.referenceName.includes('/')) return null;
+  const normalizedName = ref.referenceName.replace(/\\/g, '/');
+  const [pathAndSymbol, anchor] = splitAnchor(normalizedName);
+  const [pathWithoutAnchor, symbolName] = splitFileSymbol(pathAndSymbol);
+  if (!/\.[A-Za-z0-9]+$/.test(pathWithoutAnchor)) return null;
 
   // Extract the filename from the path
-  const fileName = ref.referenceName.split('/').pop();
+  const fileName = pathWithoutAnchor.split('/').pop();
   if (!fileName) return null;
 
   // Search for file nodes with this name
@@ -27,8 +30,32 @@ export function matchByFilePath(
 
   if (fileNodes.length === 0) return null;
 
+  if (symbolName) {
+    const symbol = findSymbolInReferencedFile(pathWithoutAnchor, symbolName, fileNodes, context);
+    if (symbol) {
+      return {
+        original: ref,
+        targetNodeId: symbol.id,
+        confidence: 0.99,
+        resolvedBy: 'file-path',
+      };
+    }
+  }
+
+  if (anchor) {
+    const anchored = findAnchoredMarkdownSection(pathWithoutAnchor, anchor, fileNodes, context);
+    if (anchored) {
+      return {
+        original: ref,
+        targetNodeId: anchored.id,
+        confidence: 0.98,
+        resolvedBy: 'file-path',
+      };
+    }
+  }
+
   // Prefer exact path match on qualified_name
-  const exactMatch = fileNodes.find(n => n.qualifiedName === ref.referenceName || n.filePath === ref.referenceName);
+  const exactMatch = fileNodes.find(n => n.qualifiedName === pathWithoutAnchor || n.filePath === pathWithoutAnchor);
   if (exactMatch) {
     return {
       original: ref,
@@ -39,7 +66,7 @@ export function matchByFilePath(
   }
 
   // Fall back to suffix match (e.g., ref="snippets/foo.liquid" matches "src/snippets/foo.liquid")
-  const suffixMatch = fileNodes.find(n => n.qualifiedName.endsWith(ref.referenceName) || n.filePath.endsWith(ref.referenceName));
+  const suffixMatch = fileNodes.find(n => n.qualifiedName.endsWith(pathWithoutAnchor) || n.filePath.endsWith(pathWithoutAnchor));
   if (suffixMatch) {
     return {
       original: ref,
@@ -60,6 +87,97 @@ export function matchByFilePath(
   }
 
   return null;
+}
+
+function splitAnchor(referenceName: string): [string, string | null] {
+  const hash = referenceName.indexOf('#');
+  if (hash < 0) return [referenceName, null];
+  return [referenceName.slice(0, hash), referenceName.slice(hash + 1)];
+}
+
+function splitFileSymbol(referenceName: string): [string, string | null] {
+  const marker = referenceName.indexOf('::');
+  if (marker < 0) return [referenceName, null];
+  return [referenceName.slice(0, marker), referenceName.slice(marker + 2)];
+}
+
+function findSymbolInReferencedFile(
+  pathWithoutAnchor: string,
+  symbolName: string,
+  fileNodes: Node[],
+  context: ResolutionContext
+): Node | null {
+  const candidateFiles = fileNodes.filter(
+    (n) => n.qualifiedName === pathWithoutAnchor || n.filePath === pathWithoutAnchor ||
+      n.qualifiedName.endsWith(pathWithoutAnchor) || n.filePath.endsWith(pathWithoutAnchor)
+  );
+  const filesToSearch = candidateFiles.length > 0 ? candidateFiles : fileNodes.length === 1 ? fileNodes : [];
+
+  for (const fileNode of filesToSearch) {
+    const nodesInFile = context.getNodesInFile(fileNode.filePath);
+    const normalizedSymbol = symbolName.replace(/\//g, '.');
+    const exact = nodesInFile.find((n) =>
+      n.name === normalizedSymbol ||
+      n.qualifiedName === `${fileNode.filePath}::${normalizedSymbol}` ||
+      n.qualifiedName.endsWith(`::${normalizedSymbol}`) ||
+      n.qualifiedName.endsWith(`.${normalizedSymbol}`)
+    );
+    if (exact) return exact;
+
+    const lastPart = normalizedSymbol.split(/[.:]/).pop();
+    if (!lastPart) continue;
+    const byLastPart = nodesInFile.find((n) =>
+      n.name === lastPart &&
+      (n.kind === 'function' || n.kind === 'method' || n.kind === 'class' || n.kind === 'module' ||
+        n.kind === 'constant' || n.kind === 'variable')
+    );
+    if (byLastPart) return byLastPart;
+  }
+
+  return null;
+}
+
+function findAnchoredMarkdownSection(
+  pathWithoutAnchor: string,
+  anchor: string,
+  fileNodes: Node[],
+  context: ResolutionContext
+): Node | null {
+  const normalizedAnchor = normalizeMarkdownAnchor(anchor);
+  const candidateFiles = fileNodes.filter(
+    (n) => n.qualifiedName === pathWithoutAnchor || n.filePath === pathWithoutAnchor ||
+      n.qualifiedName.endsWith(pathWithoutAnchor) || n.filePath.endsWith(pathWithoutAnchor)
+  );
+
+  for (const fileNode of candidateFiles) {
+    const sectionQualifiedName = `${fileNode.filePath}#${normalizedAnchor}`;
+    const exact = context
+      .getNodesByQualifiedName(sectionQualifiedName)
+      .find((n) => n.kind === 'module' && n.language === 'markdown');
+    if (exact) return exact;
+
+    const section = context
+      .getNodesInFile(fileNode.filePath)
+      .find((n) => n.kind === 'module' && n.language === 'markdown' && n.qualifiedName === sectionQualifiedName);
+    if (section) return section;
+  }
+
+  return null;
+}
+
+function normalizeMarkdownAnchor(anchor: string): string {
+  try {
+    anchor = decodeURIComponent(anchor);
+  } catch {
+    // Keep the original anchor if it is not valid URI encoding.
+  }
+
+  return anchor
+    .toLowerCase()
+    .replace(/<[^>]+>/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .trim()
+    .replace(/\s+/g, '-') || 'section';
 }
 
 /**
