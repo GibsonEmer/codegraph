@@ -21,6 +21,7 @@ import {
   TaskContext,
   BuildContextOptions,
   FindRelevantContextOptions,
+  CodeGraphConfig,
 } from './types';
 import { DatabaseConnection, getDatabasePath } from './db';
 import { QueryBuilder } from './db/queries';
@@ -47,6 +48,12 @@ import { GraphTraverser, GraphQueryManager } from './graph';
 import { ContextBuilder, createContextBuilder } from './context';
 import { Mutex, FileLock } from './utils';
 import { FileWatcher, WatchOptions } from './sync';
+import {
+  createDefaultConfig,
+  saveConfig,
+  loadConfig,
+  updateConfig as updateProjectConfig,
+} from './config';
 
 // Re-export types for consumers
 export * from './types';
@@ -87,6 +94,9 @@ export interface InitOptions {
 
   /** Progress callback for indexing */
   onProgress?: (progress: IndexProgress) => void;
+
+  /** Optional project configuration overrides */
+  config?: Partial<CodeGraphConfig>;
 }
 
 /**
@@ -185,6 +195,12 @@ export class CodeGraph {
     // Create directory structure
     createDirectory(resolvedRoot);
 
+    // Create default project configuration, then apply optional overrides
+    saveConfig(resolvedRoot, createDefaultConfig(resolvedRoot));
+    if (options.config) {
+      updateProjectConfig(resolvedRoot, options.config);
+    }
+
     // Initialize database
     const dbPath = getDatabasePath(resolvedRoot);
     const db = DatabaseConnection.initialize(dbPath);
@@ -203,7 +219,7 @@ export class CodeGraph {
   /**
    * Initialize synchronously (without indexing)
    */
-  static initSync(projectRoot: string): CodeGraph {
+  static initSync(projectRoot: string, options: InitOptions = {}): CodeGraph {
     const resolvedRoot = path.resolve(projectRoot);
 
     // Check if already initialized
@@ -213,6 +229,12 @@ export class CodeGraph {
 
     // Create directory structure
     createDirectory(resolvedRoot);
+
+    // Create default project configuration, then apply optional overrides
+    saveConfig(resolvedRoot, createDefaultConfig(resolvedRoot));
+    if (options.config) {
+      updateProjectConfig(resolvedRoot, options.config);
+    }
 
     // Initialize database
     const dbPath = getDatabasePath(resolvedRoot);
@@ -497,6 +519,24 @@ export class CodeGraph {
    */
   isWatching(): boolean {
     return this.watcher?.isActive() ?? false;
+  }
+
+  // ===========================================================================
+  // Configuration
+  // ===========================================================================
+
+  /**
+   * Get the effective configuration for this project.
+   */
+  getConfig(): CodeGraphConfig {
+    return loadConfig(this.projectRoot);
+  }
+
+  /**
+   * Update and persist configuration for this project.
+   */
+  updateConfig(updates: Partial<CodeGraphConfig>): CodeGraphConfig {
+    return updateProjectConfig(this.projectRoot, updates);
   }
 
   /**

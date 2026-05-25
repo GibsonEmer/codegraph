@@ -5,7 +5,7 @@
  */
 
 import CodeGraph, { findNearestCodeGraphRoot } from '../index';
-import type { Node, Edge, SearchResult, Subgraph, TaskContext, NodeKind } from '../types';
+import type { Node, Edge, SearchResult, Subgraph, TaskContext, NodeKind, CodeGraphConfig } from '../types';
 import { createHash } from 'crypto';
 import {
   constants as fsConstants,
@@ -521,6 +521,19 @@ export const tools: ToolDefinition[] = [
 ];
 
 /**
+ * Filter tool definitions by project MCP config.
+ * Unknown disabled tool names are ignored (lenient behavior).
+ */
+export function filterToolsByConfig(
+  allTools: ToolDefinition[],
+  config?: Pick<CodeGraphConfig, 'mcp'> | null
+): ToolDefinition[] {
+  const disabled = new Set(config?.mcp?.disabledTools ?? []);
+  if (disabled.size === 0) return allTools;
+  return allTools.filter(tool => !disabled.has(tool.name));
+}
+
+/**
  * Tool handler that executes tools against a CodeGraph instance
  *
  * Supports cross-project queries via the projectPath parameter.
@@ -585,11 +598,23 @@ export class ToolHandler {
    * scaled to the number of indexed files. Honors the CODEGRAPH_MCP_TOOLS
    * allowlist so a trimmed surface is reflected in ListTools.
    */
-  getTools(): ToolDefinition[] {
+  getTools(projectPath?: string): ToolDefinition[] {
+    let baseTools = tools;
+
+    try {
+      const cg = projectPath ? this.getCodeGraph(projectPath) : this.cg;
+      if (cg) {
+        baseTools = filterToolsByConfig(baseTools, cg.getConfig());
+      }
+    } catch {
+      // If project resolution fails here, keep fallback behavior and expose all tools.
+    }
+
     const allow = this.toolAllowlist();
     const visible = allow
-      ? tools.filter(t => allow.has(t.name.replace(/^codegraph_/, '')))
-      : tools;
+      ? baseTools.filter(t => allow.has(t.name.replace(/^codegraph_/, '')))
+      : baseTools;
+
     if (!this.cg) return visible;
 
     try {
@@ -608,6 +633,13 @@ export class ToolHandler {
     } catch {
       return visible;
     }
+  }
+
+  /**
+   * Check whether a tool is enabled for the target project.
+   */
+  isToolEnabled(toolName: string, projectPath?: string): boolean {
+    return this.getTools(projectPath).some(tool => tool.name === toolName);
   }
 
   /**
