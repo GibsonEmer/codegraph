@@ -89,6 +89,7 @@ export const LANGUAGES = [
   'lua',
   'luau',
   'objc',
+  'systemverilog',
   'yaml',
   'twig',
   'xml',
